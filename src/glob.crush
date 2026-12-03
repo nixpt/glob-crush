@@ -1,0 +1,215 @@
+// ============================================================================
+// glob.crush — Pure-Crush Glob & .gitignore Matcher (Zero Capabilities)
+// ============================================================================
+// API:
+//   - glob_match(pattern, path)      -> Bool (*, **, ?, [abc], [a-z], [!0-9], \)
+//   - glob_match_any(patterns, path) -> Bool
+//   - glob_filter(pattern, paths)    -> [String]
+//   - gitignore_match(rules, path)   -> Bool (# comments, !negate, unanchored)
+// ============================================================================
+
+// Match a character class starting at `pi` (just after '[').
+// Returns {"matched": Bool, "next_pi": Int}.
+fn match_char_class(pat, pi, ch) {
+    let plen = str.len(pat)
+    let i = pi
+    let negate = false
+    if i < plen && (str.char_at(pat, i) == "!" || str.char_at(pat, i) == "^") {
+        negate = true
+        i = i + 1
+    }
+    let ch_ord = conv.ord(ch)
+    let found = false
+    let closed = false
+    while i < plen {
+        let c = str.char_at(pat, i)
+        if c == "]" {
+            closed = true
+            i = i + 1
+            break
+        }
+        if i + 2 < plen && str.char_at(pat, i + 1) == "-" && str.char_at(pat, i + 2) != "]" {
+            let lo = conv.ord(c)
+            let hi = conv.ord(str.char_at(pat, i + 2))
+            if ch_ord >= lo && ch_ord <= hi {
+                found = true
+            }
+            i = i + 3
+        } else {
+            if c == ch {
+                found = true
+            }
+            i = i + 1
+        }
+    }
+    if not closed {
+        return {"matched": false, "next_pi": plen}
+    }
+    let ok = found
+    if negate {
+        ok = not found
+    }
+    return {"matched": ok, "next_pi": i}
+}
+
+fn match_at(pat, pi, text, ti) {
+    let plen = str.len(pat)
+    let tlen = str.len(text)
+    let p = pi
+    let t = ti
+
+    while p < plen {
+        let pc = str.char_at(pat, p)
+        // Escaped literal
+        if pc == "\\" && p + 1 < plen {
+            let lit = str.char_at(pat, p + 1)
+            if t >= tlen || str.char_at(text, t) != lit {
+                return false
+            }
+            p = p + 2
+            t = t + 1
+            continue
+        }
+        // '**' matches across '/' (including zero segments for '**/'!)
+        if pc == "*" && p + 1 < plen && str.char_at(pat, p + 1) == "*" {
+            let next_p = p + 2
+            if next_p < plen && str.char_at(pat, next_p) == "/" {
+                // Zero-segment match: skip '**/'
+                if match_at(pat, next_p + 1, text, t) {
+                    return true
+                }
+                // Consume up to next '/' and keep matching '**/'
+                let k = t
+                while k < tlen {
+                    if str.char_at(text, k) == "/" {
+                        if match_at(pat, p, text, k + 1) {
+                            return true
+                        }
+                    }
+                    k = k + 1
+                }
+                return false
+            }
+            // Trailing '**' or '**...' matches any sequence including '/'
+            if next_p >= plen {
+                return true
+            }
+            let k = t
+            while k <= tlen {
+                if match_at(pat, next_p, text, k) {
+                    return true
+                }
+                k = k + 1
+            }
+            return false
+        }
+        // Single '*' matches any chars except '/'
+        if pc == "*" {
+            let k = t
+            while k <= tlen {
+                if match_at(pat, p + 1, text, k) {
+                    return true
+                }
+                if k < tlen && str.char_at(text, k) == "/" {
+                    return false
+                }
+                k = k + 1
+            }
+            return false
+        }
+        // '?' matches any single char except '/'
+        if pc == "?" {
+            if t >= tlen || str.char_at(text, t) == "/" {
+                return false
+            }
+            p = p + 1
+            t = t + 1
+            continue
+        }
+        // '[...]' character class (does not match '/')
+        if pc == "[" {
+            if t >= tlen || str.char_at(text, t) == "/" {
+                return false
+            }
+            let r = match_char_class(pat, p + 1, str.char_at(text, t))
+            if not r.matched {
+                return false
+            }
+            p = r.next_pi
+            t = t + 1
+            continue
+        }
+        // Literal char
+        if t >= tlen || str.char_at(text, t) != pc {
+            return false
+        }
+        p = p + 1
+        t = t + 1
+    }
+    return t == tlen
+}
+
+fn glob_match(pattern, path) {
+    return match_at(pattern, 0, path, 0)
+}
+
+fn glob_match_any(patterns, path) {
+    for i in 0..len(patterns) {
+        if glob_match(patterns[i], path) {
+            return true
+        }
+    }
+    return false
+}
+
+fn glob_filter(pattern, paths) {
+    let out = []
+    for i in 0..len(paths) {
+        if glob_match(pattern, paths[i]) {
+            out.push(paths[i])
+        }
+    }
+    return out
+}
+
+// Evaluate a list of .gitignore rule lines (or newline-delimited text) against `path`.
+// Supports # comments, blank lines, !negation (last match wins), leading /, trailing /, and unanchored names.
+fn gitignore_match(rules_text, path) {
+    let clean_path = path
+    if str.starts_with(clean_path, "./") == 1 {
+        clean_path = str.substring(clean_path, 2, str.len(clean_path))
+    }
+    let lines = str.split(str.replace(rules_text, "\r\n", "\n"), "\n")
+    let ignored = false
+    for i in 0..len(lines) {
+        let line = str.trim(lines[i])
+        if str.len(line) == 0 || str.starts_with(line, "#") == 1 {
+            continue
+        }
+        let negated = false
+        if str.starts_with(line, "!") == 1 {
+            negated = true
+            line = str.substring(line, 1, str.len(line))
+        }
+        let anchored = false
+        if str.starts_with(line, "/") == 1 {
+            anchored = true
+            line = str.substring(line, 1, str.len(line))
+        }
+        if str.ends_with(line, "/") == 1 {
+            let dir = str.substring(line, 0, str.len(line) - 1)
+            line = dir + "/**"
+        }
+        let matched = false
+        if anchored || str.contains(line, "/") {
+            matched = glob_match(line, clean_path)
+        } else {
+            // Unanchored pattern matches basename or any nested path
+            matched = glob_match(line, clean_path) || glob_match("**/" + line, clean_path)
+        }
+        if matched {
+            ignored = not negated
+        }
+    }
+    return ignored
+}

@@ -1,0 +1,44 @@
+import glob { glob_match, glob_match_any, glob_filter, gitignore_match }
+import crush_test { suite_new, suite_test, suite_run, assert_eq, assert_true, assert_false }
+
+fn main() {
+    let s = suite_new("glob.crush", "tests/test_glob.crush")
+
+    suite_test(s, "single * and ? do not cross /", || {
+        assert_true(glob_match("*.crush", "main.crush"), "star match")
+        assert_false(glob_match("*.crush", "src/main.crush"), "star does not cross /")
+        assert_true(glob_match("src/?.crush", "src/a.crush"), "? matches single char")
+        assert_false(glob_match("src/?.crush", "src/ab.crush"), "? rejects two chars")
+    })
+
+    suite_test(s, "globstar ** crosses zero or more directories", || {
+        assert_true(glob_match("src/**/*.crush", "src/main.crush"), "** zero dirs")
+        assert_true(glob_match("src/**/*.crush", "src/a/b/c.crush"), "** nested dirs")
+        assert_false(glob_match("src/**/*.crush", "tests/main.crush"), "wrong prefix")
+        assert_true(glob_match("target/**", "target/release/app.cvm1"), "trailing **")
+    })
+
+    suite_test(s, "character classes [a-z] and [!0-9]", || {
+        assert_true(glob_match("test_[0-9].crush", "test_7.crush"), "digit range")
+        assert_false(glob_match("test_[0-9].crush", "test_a.crush"), "non-digit rejected")
+        assert_true(glob_match("file_[!0-9].txt", "file_x.txt"), "negated class")
+        assert_false(glob_match("file_[!0-9].txt", "file_5.txt"), "negated rejects digit")
+    })
+
+    suite_test(s, "glob_filter and glob_match_any", || {
+        let files = ["src/a.crush", "src/sub/b.crush", "README.md", "tests/t.crush"]
+        assert_eq(glob_filter("src/**/*.crush", files), ["src/a.crush", "src/sub/b.crush"], "filter")
+        assert_true(glob_match_any(["*.md", "tests/*.crush"], "tests/t.crush"), "match_any")
+    })
+
+    suite_test(s, "gitignore_match with comments, dirs, and !negation", || {
+        let rules = "# build outputs\ntarget/\n*.log\n!important.log\n/root-only.txt\n"
+        assert_true(gitignore_match(rules, "target/debug/app"), "dir rule")
+        assert_true(gitignore_match(rules, "a/b/debug.log"), "unanchored *.log")
+        assert_false(gitignore_match(rules, "a/b/important.log"), "!negation wins")
+        assert_true(gitignore_match(rules, "root-only.txt"), "anchored root match")
+        assert_false(gitignore_match(rules, "sub/root-only.txt"), "anchored ignores nested")
+    })
+
+    suite_run(s, "text", "")
+}

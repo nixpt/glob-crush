@@ -1,0 +1,11 @@
+[capsule]
+name        = "glob"
+version     = "0.1.0"
+description = "Pure-Crush glob and .gitignore pattern matcher (*, **, ?, [a-z], !negation) with zero capabilities."
+entry       = "src/glob.crush"
+language    = "crush"
+category    = "library"
+
+[capabilities]
+required = []
+optional = []
