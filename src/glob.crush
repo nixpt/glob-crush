@@ -176,27 +176,27 @@ fn glob_filter(pattern, paths) {
 // Supports # comments, blank lines, !negation (last match wins), leading /, trailing /, and unanchored names.
 fn gitignore_match(rules_text, path) {
     let clean_path = path
-    if str.starts_with(clean_path, "./") == 1 {
+    if str.starts_with(clean_path, "./") {
         clean_path = str.substring(clean_path, 2, str.len(clean_path))
     }
     let lines = str.split(str.replace(rules_text, "\r\n", "\n"), "\n")
     let ignored = false
     for i in 0..len(lines) {
         let line = str.trim(lines[i])
-        if str.len(line) == 0 || str.starts_with(line, "#") == 1 {
+        if str.len(line) == 0 || str.starts_with(line, "#") {
             continue
         }
         let negated = false
-        if str.starts_with(line, "!") == 1 {
+        if str.starts_with(line, "!") {
             negated = true
             line = str.substring(line, 1, str.len(line))
         }
         let anchored = false
-        if str.starts_with(line, "/") == 1 {
+        if str.starts_with(line, "/") {
             anchored = true
             line = str.substring(line, 1, str.len(line))
         }
-        if str.ends_with(line, "/") == 1 {
+        if str.ends_with(line, "/") {
             let dir = str.substring(line, 0, str.len(line) - 1)
             line = dir + "/**"
         }
